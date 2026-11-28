@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 
 import { authService, type ProfileUpdate, type SignUpInput } from '@/services';
-import type { User } from '@/types/models';
+import type { Role, User } from '@/types/models';
 
 interface SessionContextValue {
   user: User | null;
@@ -11,6 +11,13 @@ interface SessionContextValue {
   signIn: (email: string, password: string) => Promise<void>;
   /** Devuelve true si hay que confirmar el email antes de poder entrar. */
   signUp: (input: SignUpInput) => Promise<{ needsEmailConfirmation: boolean }>;
+  /** Si se puede mostrar el botón "Continuar con Google". */
+  googleAvailable: boolean;
+  /**
+   * Ingresar con Google (sin rol: solo si ya tiene cuenta) o registrarse (con rol).
+   * Devuelve false si el usuario cerró el selector de cuentas.
+   */
+  signInWithGoogle: (role?: Role) => Promise<boolean>;
   signOut: () => Promise<void>;
   updateProfile: (changes: ProfileUpdate) => Promise<void>;
   uploadAvatar: (localUri: string) => Promise<void>;
@@ -48,6 +55,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return { needsEmailConfirmation };
   }, []);
 
+  const signInWithGoogle = useCallback(async (role?: Role) => {
+    const signedIn = await authService.signInWithGoogle({ role });
+    if (signedIn) setUser(signedIn);
+    return signedIn !== null;
+  }, []);
+
   const signOut = useCallback(async () => {
     try {
       await authService.signOut();
@@ -79,6 +92,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         isLoading,
         signIn,
         signUp,
+        googleAvailable: authService.googleAvailable,
+        signInWithGoogle,
         signOut,
         updateProfile,
         uploadAvatar,

@@ -8,14 +8,16 @@ import { Text, View } from 'react-native';
 import Animated from 'react-native-reanimated';
 
 import { BrandWordmark, useLoginIntro } from '@/components/brand';
+import { GoogleButton, OrDivider } from '@/components/GoogleButton';
 import { KeyboardScrollView } from '@/components/KeyboardAware';
 import { Button, Screen, TextField } from '@/components/ui';
 import { loginSchema, type LoginForm } from '@/lib/schemas';
 import { useSession } from '@/providers/SessionProvider';
 
 export default function LoginScreen() {
-  const { signIn } = useSession();
+  const { signIn, googleAvailable, signInWithGoogle } = useSession();
   const [serverError, setServerError] = useState<string | null>(null);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const { containerRef, pBoxRef, onPLayout, letters, wordStyle, subtitleStyle, formStyle } =
     useLoginIntro();
   const {
@@ -36,6 +38,19 @@ export default function LoginScreen() {
       setServerError(e instanceof Error ? e.message : 'No se pudo iniciar sesión');
     }
   });
+
+  // Solo entra si ya tiene cuenta; si no, el mensaje lo manda a "Registrarse" (ahí elige el rol).
+  const onGoogle = async () => {
+    setServerError(null);
+    setGoogleLoading(true);
+    try {
+      await signInWithGoogle();
+    } catch (e) {
+      setServerError(e instanceof Error ? e.message : 'No se pudo ingresar con Google');
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
 
   return (
     <Screen edges={['top', 'bottom']}>
@@ -103,6 +118,12 @@ export default function LoginScreen() {
                   variant="outline"
                   onPress={() => router.push('/register')}
                 />
+                {googleAvailable ? (
+                  <>
+                    <OrDivider />
+                    <GoogleButton onPress={onGoogle} loading={googleLoading} />
+                  </>
+                ) : null}
               </View>
 
               {__DEV__ ? (

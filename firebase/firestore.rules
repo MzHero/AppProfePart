@@ -1,0 +1,85 @@
+rules_version = '2';
+
+// Reglas de Firestore de Particuldando.
+//
+// Todo lo que tiene lógica (likes y matches, búsqueda por distancia, sesiones de estudio,
+// reseñas, bloqueos, perfil) lo escriben las Cloud Functions con el Admin SDK, que no pasa por
+// estas reglas. La app solo puede, directo:
+//   - leer su propio perfil (users/{uid}): incluye email y fecha de nacimiento, nadie más los ve;
+//   - leer sus matches/chats y sus mensajes (en tiempo real), si no hay un bloqueo de por medio;
+//   - enviar mensajes en sus chats (y actualizar el "último mensaje" del chat en el mismo lote);
+//   - leer las sesiones de estudio de sus matches (en tiempo real);
+//   - crear reportes.
+// Todo lo demás está denegado. En particular locations/* (ubicación de los profesores) no se
+// puede leer nunca desde la app: la búsqueda devuelve solo la distancia redondeada.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function uid() {
+      return request.auth.uid;
+    }
+
+    // El usuario participa del match y nadie bloqueó a nadie (al bloquear, la función
+    // blockUser marca el match como blocked: desaparece para los dos).
+    function canUseMatch(m) {
+      return uid() in m.participants && m.blocked == false;
+    }
+
+    function matchData(matchId) {
+      return get(/databases/$(database)/documents/matches/$(matchId)).data;
+    }
+
+    match /users/{userId} {
+      allow get: if signedIn() && uid() == userId;
+    }
+
+    match /matches/{matchId} {
+      // La lista de chats consulta where(participants array-contains uid) + where(blocked == false).
+      allow read: if signedIn() && canUseMatch(resource.data);
+
+      // Solo se puede tocar el "último mensaje", y tiene que ser uno propio recién enviado.
+      allow update: if signedIn() && canUseMatch(resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['lastMessage', 'lastActivityAt'])
+        && request.resource.data.lastActivityAt == request.time
+        && request.resource.data.lastMessage.keys().hasOnly(['id', 'text', 'senderId', 'createdAt'])
+        && request.resource.data.lastMessage.senderId == uid()
+        && request.resource.data.lastMessage.createdAt == request.time
+        && request.resource.data.lastMessage.text is string
+        && request.resource.data.lastMessage.text.size() <= 2000;
+
+      match /messages/{messageId} {
+        allow read: if signedIn() && canUseMatch(matchData(matchId));
+        allow create: if signedIn() && canUseMatch(matchData(matchId))
+          && request.resource.data.keys().hasOnly(['senderId', 'text', 'createdAt'])
+          && request.resource.data.senderId == uid()
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0
+          && request.resource.data.text.size() <= 2000
+          && request.resource.data.createdAt == request.time;
+      }
+    }
+
+    match /studySessions/{sessionId} {
+      allow read: if signedIn() && uid() in resource.data.participants;
+    }
+
+    // Los reportes solo se crean. Se revisan con el Admin SDK (futuro panel de moderación).
+    match /reports/{reportId} {
+      allow create: if signedIn()
+        && request.resource.data.keys()
+             .hasOnly(['reporterId', 'reportedId', 'reason', 'details', 'status', 'createdAt'])
+        && request.resource.data.reporterId == uid()
+        && request.resource.data.reportedId is string
+        && request.resource.data.reportedId != uid()
+        && request.resource.data.reason in ['spam', 'inappropriate', 'harassment', 'fake_profile', 'other']
+        && (request.resource.data.details == null
+            || (request.resource.data.details is string && request.resource.data.details.size() <= 500))
+        && request.resource.data.status == 'open'
+        && request.resource.data.createdAt == request.time;
+    }
+  }
+}

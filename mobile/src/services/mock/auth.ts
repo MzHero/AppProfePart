@@ -32,6 +32,13 @@ export const mockAuthService: AuthService = {
     return toUser(u);
   },
 
+  // Google solo está implementado con Firebase.
+  googleAvailable: false,
+
+  async signInWithGoogle() {
+    throw new Error('El ingreso con Google no está disponible');
+  },
+
   async signUp(input) {
     await delay();
     if (db.users.some((x) => x.email.toLowerCase() === input.email.toLowerCase())) {

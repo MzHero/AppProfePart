@@ -1,7 +1,8 @@
 // Contrato entre la UI y la capa de datos. Lo implementan:
-//   - services/supabase/*  (backend real)
-//   - services/mock/*      (datos en memoria, cuando no hay Supabase configurado)
-// Cambiar una firma acá obliga a actualizar las dos implementaciones.
+//   - services/firebase/*  (backend real)
+//   - services/supabase/*  (backend anterior, se mantiene hasta terminar la migración)
+//   - services/mock/*      (datos en memoria, cuando no hay backend configurado)
+// Cambiar una firma acá obliga a actualizar las tres implementaciones.
 
 import type {
   Conversation,
@@ -41,6 +42,17 @@ export interface AuthService {
   onAuthChange(callback: (user: User | null) => void): () => void;
   signIn(email: string, password: string): Promise<User>;
   signUp(input: SignUpInput): Promise<SignUpResult>;
+  /**
+   * Si se puede ingresar con Google: solo con Firebase, en Android con un build propio (no en
+   * Expo Go) o en web. Si es false, la UI no muestra el botón.
+   */
+  readonly googleAvailable: boolean;
+  /**
+   * Ingresar o registrarse con Google. Con `role` (pantalla de registro) crea la cuenta si no
+   * existe. Sin `role` (login), si la cuenta no existe falla con un mensaje que invita a
+   * registrarse. Devuelve null si el usuario cerró el selector de cuentas.
+   */
+  signInWithGoogle(options?: { role?: Role }): Promise<User | null>;
   signOut(): Promise<void>;
   updateProfile(changes: ProfileUpdate): Promise<User>;
   /** Sube la foto (uri local de expo-image-picker) y la guarda como avatar. */

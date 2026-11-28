@@ -1,0 +1,7 @@
+node_modules/
+lib/
+# Copias generadas por scripts/sync-shared.mjs
+src/shared/
+# Credenciales para el seed: NUNCA subir
+*.json.key
+service-account*.json

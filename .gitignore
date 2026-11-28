@@ -1,2 +1,7 @@
 node_modules
 dist
+
+# Credenciales de Firebase (Admin SDK): nunca subir
+*service-account*.json
+firebase/.firebase/
+firebase/*-debug.log

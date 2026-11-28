@@ -5,17 +5,21 @@ import { useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { Alert, Pressable, Text, View } from 'react-native';
 
+import { GoogleButton, OrDivider } from '@/components/GoogleButton';
 import { KeyboardScrollView } from '@/components/KeyboardAware';
 import { Button, Screen, Segmented, TextField } from '@/components/ui';
 import { registerSchema, type RegisterForm } from '@/lib/schemas';
 import { useSession } from '@/providers/SessionProvider';
 
 export default function RegisterScreen() {
-  const { signUp } = useSession();
+  const { signUp, googleAvailable, signInWithGoogle } = useSession();
   const [serverError, setServerError] = useState<string | null>(null);
+  const [googleLoading, setGoogleLoading] = useState(false);
   const {
     control,
     handleSubmit,
+    trigger,
+    getValues,
     formState: { errors, isSubmitting },
   } = useForm<RegisterForm>({
     resolver: zodResolver(registerSchema),
@@ -45,6 +49,20 @@ export default function RegisterScreen() {
       setServerError(e instanceof Error ? e.message : 'No se pudo crear la cuenta');
     }
   });
+
+  // Con Google solo hacen falta el rol y aceptar los términos: nombre y email vienen de Google.
+  const onGoogle = async () => {
+    setServerError(null);
+    if (!(await trigger('acceptTerms'))) return;
+    setGoogleLoading(true);
+    try {
+      await signInWithGoogle(getValues('role'));
+    } catch (e) {
+      setServerError(e instanceof Error ? e.message : 'No se pudo registrar con Google');
+    } finally {
+      setGoogleLoading(false);
+    }
+  };
 
   return (
     <Screen edges={['bottom']}>
@@ -165,6 +183,21 @@ export default function RegisterScreen() {
         ) : null}
 
         <Button label="Crear cuenta" onPress={onSubmit} loading={isSubmitting} />
+
+        {googleAvailable ? (
+          <>
+            <OrDivider />
+            <GoogleButton
+              label="Registrarte con Google"
+              onPress={onGoogle}
+              loading={googleLoading}
+            />
+            <Text className="text-center text-xs text-fg-soft">
+              Usamos tu nombre y tu email de Google. Elegí arriba si sos alumno o profesor y aceptá
+              los términos.
+            </Text>
+          </>
+        ) : null}
       </KeyboardScrollView>
     </Screen>
   );

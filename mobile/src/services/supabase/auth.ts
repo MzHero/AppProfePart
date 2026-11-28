@@ -71,6 +71,13 @@ export const supabaseAuthService: AuthService = {
     return loadProfile();
   },
 
+  // Google solo está implementado con Firebase.
+  googleAvailable: false,
+
+  async signInWithGoogle() {
+    throw new Error('El ingreso con Google no está disponible');
+  },
+
   async signUp({ name, email, password, role }) {
     const { data, error } = await supabase().auth.signUp({
       email: email.trim().toLowerCase(),

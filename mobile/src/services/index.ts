@@ -1,8 +1,18 @@
 // Punto único de acceso a datos. Las pantallas importan desde acá (vía hooks),
-// nunca desde Supabase ni desde ./mock directamente.
+// nunca desde Firebase, Supabase ni ./mock directamente.
 //
-// Si mobile/.env.local define EXPO_PUBLIC_SUPABASE_URL y EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
-// se usa Supabase; si no, los datos mock en memoria.
+// El backend se elige por las variables de mobile/.env.local (ver .env.example):
+//   1. EXPO_PUBLIC_FIREBASE_*            -> Firebase
+//   2. EXPO_PUBLIC_SUPABASE_*            -> Supabase (se mantiene hasta terminar la migración)
+//   3. ninguna                           -> datos mock en memoria
+import { firebaseAuthService } from './firebase/auth';
+import { firebaseChatService } from './firebase/chat';
+import { isFirebaseConfigured } from './firebase/client';
+import { firebaseMatchService } from './firebase/matches';
+import { firebaseModerationService } from './firebase/moderation';
+import { firebaseReviewService } from './firebase/reviews';
+import { firebaseSessionService } from './firebase/sessions';
+import { firebaseTeacherService } from './firebase/teachers';
 import { mockAuthService } from './mock/auth';
 import { mockChatService } from './mock/chat';
 import { mockMatchService } from './mock/matches';
@@ -28,29 +38,49 @@ import type {
   TeacherService,
 } from './types';
 
-export const backend: 'supabase' | 'mock' = isSupabaseConfigured ? 'supabase' : 'mock';
+export const backend: 'firebase' | 'supabase' | 'mock' = isFirebaseConfigured
+  ? 'firebase'
+  : isSupabaseConfigured
+    ? 'supabase'
+    : 'mock';
 
-export const authService: AuthService = isSupabaseConfigured
-  ? supabaseAuthService
-  : mockAuthService;
-export const teacherService: TeacherService = isSupabaseConfigured
-  ? supabaseTeacherService
-  : mockTeacherService;
-export const matchService: MatchService = isSupabaseConfigured
-  ? supabaseMatchService
-  : mockMatchService;
-export const chatService: ChatService = isSupabaseConfigured
-  ? supabaseChatService
-  : mockChatService;
-export const moderationService: ModerationService = isSupabaseConfigured
-  ? supabaseModerationService
-  : mockModerationService;
-export const sessionService: SessionService = isSupabaseConfigured
-  ? supabaseSessionService
-  : mockSessionService;
-export const reviewService: ReviewService = isSupabaseConfigured
-  ? supabaseReviewService
-  : mockReviewService;
+const pick = <T>(impl: { firebase: T; supabase: T; mock: T }): T => impl[backend];
+
+export const authService: AuthService = pick({
+  firebase: firebaseAuthService,
+  supabase: supabaseAuthService,
+  mock: mockAuthService,
+});
+export const teacherService: TeacherService = pick({
+  firebase: firebaseTeacherService,
+  supabase: supabaseTeacherService,
+  mock: mockTeacherService,
+});
+export const matchService: MatchService = pick({
+  firebase: firebaseMatchService,
+  supabase: supabaseMatchService,
+  mock: mockMatchService,
+});
+export const chatService: ChatService = pick({
+  firebase: firebaseChatService,
+  supabase: supabaseChatService,
+  mock: mockChatService,
+});
+export const moderationService: ModerationService = pick({
+  firebase: firebaseModerationService,
+  supabase: supabaseModerationService,
+  mock: mockModerationService,
+});
+export const sessionService: SessionService = pick({
+  firebase: firebaseSessionService,
+  supabase: supabaseSessionService,
+  mock: mockSessionService,
+});
+export const reviewService: ReviewService = pick({
+  firebase: firebaseReviewService,
+  supabase: supabaseReviewService,
+  mock: mockReviewService,
+});
 
 export { REPORT_REASONS } from './types';
 export type { NearbyFilters, ProfileUpdate, SignUpInput, SignUpResult } from './types';

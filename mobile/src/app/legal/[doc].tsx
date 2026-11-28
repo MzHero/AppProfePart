@@ -1,27 +1,38 @@
 // Términos y Condiciones / Política de Privacidad (obligatorios para publicar en tiendas).
-// TODO: reemplazar por los textos legales definitivos (o abrir una URL pública con expo-web-browser).
+// Los textos viven en lib/legal.ts.
 import { Stack, useLocalSearchParams } from 'expo-router';
-import { ScrollView, Text } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
 
-const DOCS = {
-  terms: {
-    title: 'Términos y Condiciones',
-    body: 'Texto pendiente. Puntos a cubrir: uso de la plataforma, edad mínima, responsabilidad sobre las clases y los pagos (acordados entre alumno y profesor fuera de la app), conducta, reportes y suspensión de cuentas.',
-  },
-  privacy: {
-    title: 'Política de Privacidad',
-    body: 'Texto pendiente. Puntos a cubrir: datos que se recolectan, uso de la ubicación (solo se muestra la distancia aproximada, nunca la ubicación exacta), fotos de perfil, mensajes, eliminación de la cuenta y de los datos.',
-  },
-} as const;
+import { LEGAL_DOCS, type LegalDocId } from '@/lib/legal';
 
 export default function LegalScreen() {
   const { doc } = useLocalSearchParams<{ doc: string }>();
-  const content = DOCS[doc as keyof typeof DOCS] ?? DOCS.terms;
+  const content = LEGAL_DOCS[doc as LegalDocId] ?? LEGAL_DOCS.terms;
   return (
     <>
       <Stack.Screen options={{ title: content.title }} />
-      <ScrollView className="flex-1 bg-surface" contentContainerClassName="p-5">
-        <Text className="text-base leading-6 text-fg">{content.body}</Text>
+      <ScrollView className="flex-1 bg-surface" contentContainerClassName="gap-6 p-5 pb-10">
+        {content.sections.map((section) => (
+          <View key={section.title} className="gap-3">
+            <Text className="text-lg font-bold text-fg" accessibilityRole="header">
+              {section.title}
+            </Text>
+            {section.paragraphs.map((p) => (
+              <View key={p.n} className="gap-1.5">
+                <Text className="text-base leading-6 text-fg">
+                  <Text className="font-semibold text-fg-muted">{p.n} </Text>
+                  {p.text}
+                </Text>
+                {p.bullets?.map((b) => (
+                  <View key={b} className="flex-row gap-2 pl-3">
+                    <Text className="text-base leading-6 text-fg-muted">•</Text>
+                    <Text className="flex-1 text-base leading-6 text-fg">{b}</Text>
+                  </View>
+                ))}
+              </View>
+            ))}
+          </View>
+        ))}
       </ScrollView>
     </>
   );

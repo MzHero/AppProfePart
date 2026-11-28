@@ -51,7 +51,8 @@
         {
           "photosPermission": "Particuldando necesita acceso a tus fotos para tu foto de perfil."
         }
-      ]
+      ],
+      "@react-native-google-signin/google-signin"
     ],
     "experiments": {
       "typedRoutes": true,

@@ -8,13 +8,22 @@ Idioma de la UI y del código de dominio: **español (rioplatense, voseo: "Ingre
 
 ## Estado actual
 
-**Fase: frontend conectado a Supabase** (probado contra Supabase local; todavía sin proyecto en la nube).
-Sin variables de Supabase configuradas, la app usa datos mock en memoria.
+**Fase: migrando el backend de Supabase a Firebase** (decisión del 28/11/2026, para poder sumar login con
+Google). El backend de Firebase (`firebase/`) y su implementación en la app (`services/firebase/`) están
+escritos y compilan, pero **todavía no se probaron contra un proyecto real**: falta crear el proyecto de
+desarrollo, desplegar y probar cada flujo (ver `firebase/README.md`). Supabase se mantiene hasta que
+Firebase funcione; después se borran `supabase/` y `services/supabase/`.
+**Login con Google** (solo Android por ahora): implementado con `@react-native-google-signin/google-signin`;
+necesita un build propio (EAS), no anda en Expo Go. Ese proyecto de Firebase es la base **de prueba**
+que van a usar los testers (APK del perfil `preview` de EAS).
+El backend se elige por variables de entorno: Firebase si están las `EXPO_PUBLIC_FIREBASE_*`, si no
+Supabase si están las `EXPO_PUBLIC_SUPABASE_*`, y si no hay ninguna, datos mock en memoria.
 
 | Carpeta | Qué es |
 |---|---|
 | `mobile/` | **App real.** Expo SDK 58 + Expo Router + TypeScript + NativeWind. Todo el desarrollo nuevo va acá. |
-| `supabase/` | **Backend.** `migrations/` (esquema, RLS, funciones RPC), `seed.sql` (datos de prueba locales), `config.toml`. |
+| `firebase/` | **Backend actual.** `firestore.rules`, `storage.rules`, `firestore.indexes.json`, `functions/` (Cloud Functions en TypeScript + seed). Instrucciones en `firebase/README.md`. |
+| `supabase/` | Backend anterior (se borra al terminar la migración). `migrations/` (esquema, RLS, funciones RPC), `seed.sql`, `config.toml`. |
 | `database/` | `schema.sql` original (PR #1). Solo referencia: la fuente de verdad son las migraciones. |
 | `client/` | Prototipo web viejo (Vite + React, `App.jsx`). **Solo referencia visual**, no se desarrolla más. |
 | `Images/` | Capturas de referencia de cada pantalla. |
@@ -42,7 +51,25 @@ npx expo export --platform android --platform web   # verifica que el bundle com
 
 Antes de dar una tarea por terminada: `npm run typecheck && npm run lint`.
 
-### Backend local (desde la raíz del repo, requiere Docker)
+### Backend Firebase (desde `firebase/`, detalle en `firebase/README.md`)
+
+```bash
+npx firebase-tools@15.36.0 login
+npx firebase-tools@15.36.0 deploy                  # reglas + índices + storage + funciones
+npx firebase-tools@15.36.0 deploy --only functions # solo funciones (también firestore:rules, etc.)
+cd functions && npm run build                      # compila (y copia lib/moderation.ts de la app)
+GOOGLE_APPLICATION_CREDENTIALS=./service-account.json npm run seed -- --yes [--reset]  # datos demo
+```
+
+### Builds con EAS (desde `mobile/`, detalle en `firebase/README.md`)
+
+```bash
+npx eas-cli@27.10.0 build -p android --profile preview      # APK para testers (link + QR)
+npx eas-cli@27.10.0 build -p android --profile development  # build de desarrollo (con Google) + npx expo start
+npx eas-cli@27.10.0 env:set --name X --value Y --environment preview --environment development --visibility plaintext
+```
+
+### Backend Supabase local (anterior; desde la raíz del repo, requiere Docker)
 
 ```bash
 npx supabase@3.1.0 start -x studio,imgproxy,logflare,vector,supavisor,mailpit,edge-runtime
@@ -53,12 +80,13 @@ npx supabase@3.1.0 migration new <nombre>   # nueva migración (no editar las ya
 npx supabase@3.1.0 stop
 ```
 
-Para que la app use Supabase: copiar `mobile/.env.example` a `mobile/.env.local` y completar
+Para elegir el backend: copiar `mobile/.env.example` a `mobile/.env.local` y completar las
+`EXPO_PUBLIC_FIREBASE_*` (datos de la app web del proyecto) o, para Supabase,
 `EXPO_PUBLIC_SUPABASE_URL` y `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (nunca la secret key). En un teléfono
 físico, la URL es la IP de la PC en la red, no `127.0.0.1`. Después de cambiar `.env.local`, reiniciar
 `npx expo start --clear`.
 
-Usuarios demo (contraseña `123456`, existen en el mock y en `supabase/seed.sql`):
+Usuarios demo (contraseña `123456`, existen en el mock, en `supabase/seed.sql` y en el seed de Firebase):
 - `alumno@particuldando.com` — alumno con un chat aceptado (Martín) y una sesión de estudio ya calificada.
 - `sofia@particuldando.com` — alumna con una solicitud pendiente a Martín y reseñas de Lucía y Esteban
   (4,5): Martín las ve antes de aceptarla.
@@ -95,9 +123,12 @@ mobile/src/
 ├── hooks/queries.ts          # TODOS los hooks de TanStack Query (+ queryKeys)
 ├── hooks/useCurrentLocation.ts
 ├── services/                 # Capa de datos
-│   ├── index.ts              # elige implementación: Supabase si hay env vars, si no mock
+│   ├── index.ts              # elige implementación según las env vars: Firebase > Supabase > mock
 │   ├── types.ts              # CONTRATO (interfaces AuthService, TeacherService, MatchService…)
-│   ├── supabase/             # implementación real: client, auth, teachers, matches, chat,
+│   ├── firebase/             # implementación actual: client (app, auth, call() a las Cloud
+│   │                         # Functions), auth, teachers, matches, chat, sessions, reviews,
+│   │                         # moderation, mappers (documento -> modelo), errors (mensajes en español)
+│   ├── supabase/             # implementación anterior: client, auth, teachers, matches, chat,
 │   │                         # moderation, mappers (fila -> modelo), errors (mensajes en español),
 │   │                         # database.types.ts (GENERADO con npm run db:types)
 │   └── mock/                 # implementación en memoria (db.ts + un archivo por servicio)
@@ -111,19 +142,20 @@ mobile/src/
 
 ### Reglas de arquitectura (decisiones tomadas, no cambiar sin consultar)
 
-1. **Las pantallas NUNCA llaman a Supabase (ni a `services/mock`) directamente.**
-   Flujo: pantalla → hook de `hooks/queries.ts` → servicio de `@/services`. Solo `services/supabase/` importa
-   `@supabase/supabase-js`. Para migrar de backend se escribe otra implementación de `services/types.ts`.
-   Si cambiás una firma en `types.ts`, actualizá **las dos** implementaciones (supabase y mock).
-2. **La UI depende de `types/models.ts`, no de los tipos de la base.** `services/supabase/mappers.ts` convierte
-   filas → modelos. Ojo: los tipos generados marcan como no nulas las columnas que devuelven las funciones RPC
+1. **Las pantallas NUNCA llaman a Firebase, Supabase ni `services/mock` directamente.**
+   Flujo: pantalla → hook de `hooks/queries.ts` → servicio de `@/services`. Solo `services/firebase/` importa
+   `firebase/*` y solo `services/supabase/` importa `@supabase/supabase-js`. Para migrar de backend se
+   escribe otra implementación de `services/types.ts`. Si cambiás una firma en `types.ts`, actualizá
+   **todas** las implementaciones (firebase, supabase mientras exista, y mock).
+2. **La UI depende de `types/models.ts`, no de los tipos de la base.** Los `mappers.ts` de cada backend
+   convierten documentos/filas → modelos. Ojo: los tipos generados marcan como no nulas las columnas que devuelven las funciones RPC
    aunque puedan venir `null`; los mappers las tratan como nullable.
 3. **Privacidad de ubicación:** el backend nunca devuelve coordenadas, solo `distance_km` redondeada a 50 m.
-   La ubicación del profesor se guarda redondeada (~100 m) con `set_my_location` y la columna
-   `teacher_profiles.location` no es legible por la app. El alumno envía sus coordenadas solo como parámetro.
+   La ubicación del profesor se guarda redondeada (~100 m) con `setMyLocation` (Firebase: colección
+   `locations/`, que las reglas no dejan leer nunca; Supabase: `teacher_profiles.location`). El alumno envía sus coordenadas solo como parámetro.
 4. **Flujo de match (sobre la tabla `swipes`):** alumno `like` al profesor = solicitud pendiente → el profesor
-   responde con `like` (acepta: un trigger crea `matches` + `conversations`) o `pass` (rechaza). Todo pasa por
-   la RPC `swipe()`. Un profesor solo puede responder a alumnos que lo likearon (lo valida `can_swipe`).
+   responde con `like` (acepta: se crea el match/chat) o `pass` (rechaza). Todo pasa por `swipe`
+   (Cloud Function en Firebase, RPC en Supabase). Un profesor solo puede responder a alumnos que lo likearon (lo valida `can_swipe`).
 5. **Moderación obligatoria:** reportar y bloquear desde el chat y desde el perfil del profesor
    (`ReportBlockSheet`). Un bloqueo oculta al usuario en grilla, swipe y chats (en ambos sentidos).
 6. **Sesiones de estudio y reseñas** (`study_sessions`, `reviews`): **iniciar y terminar es de a dos.**
@@ -134,15 +166,45 @@ mobile/src/
    persona. El profesor ve las reseñas del alumno antes de aceptar (Solicitudes → perfil) y el alumno las
    del profesor en su perfil. El cierre por tiempo se calcula al leer (`get_study_session`); las funciones
    que escriben lo guardan (`close_expired_study_sessions`). Sin cron.
-7. **Filtro de lenguaje en reseñas:** el servidor rechaza comentarios con insultos (tabla `blocked_terms`
-   + trigger en `reviews`) y la app valida lo mismo al escribir (`lib/moderation.ts`). **La lista está en
-   los dos lados: si cambiás una, cambiá la otra** (en la base, con una migración nueva). Se buscan palabras
+7. **Filtro de lenguaje en reseñas:** el servidor rechaza comentarios con insultos y la app valida lo mismo
+   al escribir (`lib/moderation.ts`). En Firebase la lista está **una sola vez**: `npm run build` de
+   `firebase/functions` copia `mobile/src/lib/moderation.ts` a `functions/src/shared/`; después de
+   cambiarla hay que volver a desplegar las funciones. (En Supabase está duplicada en la tabla
+   `blocked_terms`.) Se buscan palabras
    enteras, tolerando tildes, letras repetidas, signos entre letras y números por letras. Es un filtro de
    palabras: no detecta agresiones sin insultos; para eso está reportar.
 8. **Requisitos de tiendas ya contemplados en la UI:** eliminar cuenta (Perfil), Términos y Privacidad
-   (`legal/[doc]`, textos pendientes). Si se agrega login con Google → agregar también "Iniciar sesión con Apple".
+   (`legal/[doc]`, textos en `lib/legal.ts`: faltan completar los datos entre corchetes). Hay login con
+   Google: **antes de publicar en el App Store es obligatorio agregar "Iniciar sesión con Apple"**
+   (`expo-apple-authentication` + `OAuthProvider('apple.com')` de Firebase; necesita cuenta de Apple
+   Developer). Decidido el 28/11/2026: por ahora solo Android, Apple cuando se publique en iPhone.
+9. **Login con Google:** en **Registrarse** se elige el rol, se aceptan los términos y "Registrarte con
+   Google" crea la cuenta (nombre y email de Google). En el **login**, "Continuar con Google" solo entra si
+   ya hay cuenta; si no, borra la cuenta de Auth recién creada y pide registrarse (así siempre se elige el
+   rol). Todo en `services/firebase/auth.ts` + `google.ts`; la UI pregunta `googleAvailable`.
 
-### Base de datos (Supabase)
+### Backend Firebase (actual)
+
+- Modelo de datos documentado en `firebase/functions/src/lib.ts`: `users/{uid}` (perfil; solo lo lee el
+  dueño: incluye email y fecha de nacimiento), `locations/{uid}` (ubicación + geohash, nunca legible),
+  `swipes/{swiper}_{target}`, `matches/{a}_{b}` (el match ES el chat; nombre y foto de los dos
+  desnormalizados, `lastMessage`, `blocked`, `openSessionId`) con la subcolección `messages/`,
+  `studySessions/{id}`, `reviews/{sesión}_{autor}`, `blocks/{blocker}_{blocked}`, `reports/{id}`.
+  Ids de match y de usuario son strings (en Supabase eran números/uuid).
+- **Toda la lógica está en Cloud Functions callable** (`firebase/functions/src/`, región
+  `southamerica-east1`), que la app llama con `call()` de `services/firebase/client.ts`. Las reglas de
+  Firestore solo permiten, directo: leer el perfil propio, leer chats/mensajes/sesiones propios (en tiempo
+  real con `onSnapshot`), enviar mensajes y crear reportes. Todo lo demás, denegado.
+- Las funciones lanzan `HttpsError` con mensajes en español (`fail()` en `lib.ts`); `errors.ts` de la app
+  los muestra tal cual.
+- Búsqueda por distancia: geohash (`geofire-common`) sobre `locations/`, distancia redondeada a 50 m.
+- Bloquear (función `blockUser`) marca el match como `blocked: true`: las reglas lo ocultan a los dos.
+- Promedio de reseñas: `users/{uid}.ratingAvg/ratingCount`, lo recalcula `submitReview` (última reseña de
+  cada persona).
+- Al editar nombre o foto, las funciones actualizan los datos desnormalizados en los matches.
+- Fotos: Storage `avatars/<uid>/` (la app sube, `setMyAvatar` guarda la URL y borra las viejas).
+
+### Base de datos Supabase (anterior)
 
 - Esquema en `supabase/migrations/` (basado en `database/schema.sql`). **Nunca editar una migración ya
   aplicada**: crear una nueva. Después de cambiar el esquema: `db reset` + `npm run db:types`.
@@ -210,6 +272,30 @@ mobile/src/
   `DISTANCE_FILTERS_KM` (`lib/format.ts`).
 
 ## Gotchas
+
+- **Login con Google:** el módulo nativo no existe en Expo Go. `services/firebase/google.ts` lo carga con
+  `import()` recién al tocar el botón, y en Expo Go el botón no se muestra (`googleAvailable`). No
+  importarlo de forma estática en ningún lado: Expo Go crashea al abrir la app. Para probarlo: build de
+  desarrollo de EAS. Si falla con `DEVELOPER_ERROR`, la huella SHA-1 de la clave de EAS
+  (`eas credentials`) no está en la app Android de Firebase o el `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` es
+  otro. No se usa `google-services.json` (alcanza con el webClientId).
+- **Builds de EAS:** no leen `mobile/.env.local` (está en `.gitignore`, no se sube). Las variables
+  `EXPO_PUBLIC_*` van en EAS (`eas env:set`, entornos `development` y `preview`). Si falta alguna, el build
+  arranca con Supabase o con los datos mock sin avisar.
+- **Firebase:**
+  - `getReactNativePersistence` (sesión guardada en AsyncStorage) existe solo en el build de React
+    Native del SDK, que Metro elige solo; los tipos son los del build web. Por eso `client.ts` lo lee con
+    un cast. Sin eso la sesión se pierde al cerrar la app. En web se usa la persistencia por defecto.
+  - **Las reglas no filtran:** una consulta que podría devolver un documento prohibido falla entera.
+    Las consultas de la app repiten los filtros de las reglas (`participants array-contains uid`,
+    `blocked == false`). Si agregás una consulta, agregá también su índice en `firestore.indexes.json`.
+  - Las Cloud Functions tienen **arranque en frío** (1-3 s la primera llamada después de un rato sin
+    uso). Si molesta en la grilla, `minInstances: 1` en `searchTeachers` (tiene costo mensual).
+  - En las transacciones del Admin SDK, todas las lecturas van antes que las escrituras. El `BulkWriter`
+    no respeta el orden de las escrituras (ver el seed).
+  - Agregar un campo a un documento no tiene migración: las funciones y los mappers tienen que tolerar
+    documentos viejos sin ese campo.
+  - Firebase Auth no pide confirmar el email: `signUp` devuelve `needsEmailConfirmation: false`.
 
 - **Expo cambia mucho entre SDKs:** antes de usar una API de Expo / Expo Router, verificar la doc de SDK 58
   (ver `mobile/AGENTS.md`). No confiar en la memoria.
@@ -293,13 +379,17 @@ mobile/src/
 ## Stack y roadmap
 
 **En uso ahora:** Expo Router · NativeWind · TanStack Query · React Hook Form + Zod · gifted-chat ·
-expo-location · expo-image-picker · lucide-react-native ·
-Supabase (`@supabase/supabase-js`, sesión en AsyncStorage; Auth, Postgres + PostGIS, Realtime, Storage).
+expo-location · expo-image-picker · lucide-react-native · @react-native-google-signin/google-signin ·
+expo-dev-client · EAS Build ·
+Firebase JS SDK (`firebase`, sesión en AsyncStorage; Auth, Firestore, Cloud Functions, Storage) ·
+Supabase mientras dure la migración.
 
 **Próximas fases (no instalar hasta que haga falta):**
-- Backend en la nube: crear el proyecto de Supabase (región São Paulo), `npx supabase@3.1.0 link` y
-  `db push` para aplicar las migraciones. Backups con `pg_dump` programado. Configurar SMTP propio para
-  los emails de confirmación.
+- Terminar la migración a Firebase: crear el proyecto de desarrollo, desplegar, cargar el seed y probar
+  todos los flujos; después, proyecto de producción y borrar Supabase.
+- Login con Apple (obligatorio antes de publicar en iPhone, porque hay Google) y Google en iPhone
+  (`iosUrlScheme` en el plugin + cuenta de Apple Developer).
+- Backups programados de Firestore. Verificación de email (Firebase Auth no la exige por defecto).
 - Reseñas: falta avisar (push) cuando hay una sesión para confirmar o calificar, y reportar una reseña.
 - Push: Expo Notifications.
 - Según necesidad: Zustand (si crece el estado global: sesión + ubicación), Sentry, PostHog, Gluestack UI.
@@ -309,7 +399,7 @@ Supabase (`@supabase/supabase-js`, sesión en AsyncStorage; Auth, Postgres + Pos
 **Criterios para sumar librerías:** activamente mantenidas, compatibles con el SDK de Expo del proyecto
 (`npx expo install`), y solo cuando hacen falta: cada dependencia es mantenimiento futuro.
 
-**Descartados:** Stream Chat / Sendbird (costo y lock-in), Firebase (no relacional, sin PostGIS), Appwrite,
+**Descartados:** Stream Chat / Sendbird (costo y lock-in), Appwrite,
 Flutter.
 
 ## Pendientes de definir (preguntar antes de asumir)
@@ -319,6 +409,6 @@ Flutter.
 - Logo y branding definitivos (el nombre ya está decidido: **Particuldando**).
 - Monetización futura.
 - Radios de distancia definitivos (hoy 50/100/200/500 m, tomados del prototipo).
-- Textos legales definitivos.
+- Textos legales: completar los datos entre corchetes de `lib/legal.ts` (responsable, CUIT, domicilio, email, registro AAIP, proveedores).
 
 @mobile/AGENTS.md
